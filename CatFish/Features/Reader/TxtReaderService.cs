@@ -11,6 +11,9 @@ namespace CatFish.Features.Reader;
 /// <summary>Owns playback independently of the settings window and other automation modules.</summary>
 public sealed class TxtReaderService : IDisposable
 {
+    internal const int MinSearchLength = 5;
+    internal const int MaxSearchLength = 30;
+
     private readonly Func<Task> _save;
     private readonly DispatcherTimer _timer;
     private readonly Stopwatch _clock = new();
@@ -202,8 +205,8 @@ public sealed class TxtReaderService : IDisposable
     }
     public bool TrySeekText(string text, out string message)
     {
-        if (string.IsNullOrWhiteSpace(text) || new StringInfo(text).LengthInTextElements is < 10 or > 30)
-        { message = "请输入 10～30 字的文字内容。"; return false; }
+        if (string.IsNullOrWhiteSpace(text) || new StringInfo(text).LengthInTextElements is < MinSearchLength or > MaxSearchLength)
+        { message = $"请输入 {MinSearchLength}～{MaxSearchLength} 字的文字内容。"; return false; }
         if (Document is null)
         { message = "请先打开 TXT 文件，再进行文字定位。"; return false; }
         var offset = Document.Text.IndexOf(text, StringComparison.Ordinal);

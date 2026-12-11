@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -35,6 +36,9 @@ internal sealed class ReaderColorPalette : Border
     private readonly Canvas _markerLayer = new() { IsHitTestVisible = false };
     private readonly Slider _hue = new() { Minimum = 0, Maximum = 360, Height = 20, Margin = new Thickness(0, 8, 0, 7), SmallChange = 1, LargeChange = 15, IsMoveToPointEnabled = true, Template = HueTemplate };
     private readonly Ellipse _marker = new() { Width = 10, Height = 10, Stroke = Brushes.White, StrokeThickness = 2, Fill = Brushes.Transparent };
+    private readonly TextBox _hex = new() { Name = "ReaderHexColorInput", ToolTip = "输入 6 位十六进制 RGB 颜色，例如 #293C35", Margin = new Thickness(6, 0, 6, 0) };
+    private readonly TextBlock _hexError = new() { Text = "请输入 6 位十六进制颜色值。", Foreground = Brushes.Firebrick,
+        Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
     private double _angle, _saturation, _value;
     private bool _updating;
     public event Action<Color, bool>? ColorSelected;
@@ -53,7 +57,7 @@ internal sealed class ReaderColorPalette : Border
         _field.MouseLeftButtonUp += (_, e) =>
         { if (_field.IsMouseCaptured) { SelectPoint(e.GetPosition(_field), true); _field.ReleaseMouseCapture(); e.Handled = true; } };
         _field.SizeChanged += (_, _) => UpdateVisuals();
-        _hue.ValueChanged += (_, _) => { if (_updating) return; _angle = _hue.Value; UpdateVisuals(); ColorSelected?.Invoke(ToColor(_angle, _saturation, _value), false); };
+        _hue.ValueChanged += (_, _) => { if (_updating) return; _angle = _hue.Value; PreviewSelection(false); };
         var colors = new UniformGrid { Columns = 8 };
         foreach (var hex in new[] { "#FFFFFF", "#293C35", "#6B7280", "#30977A", "#E05252", "#E9A03F", "#4E84C4", "#926FC1" })
         {
@@ -64,8 +68,19 @@ internal sealed class ReaderColorPalette : Border
             button.Click += (_, _) => { SetColor(selected); ColorSelected?.Invoke(selected, true); }; colors.Children.Add(button);
         }
         root.Children.Add(colors);
+        var hexRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var label = new Label { Content = "十六进制", Target = _hex, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
+        var apply = new Button { Name = "ReaderApplyHexColorButton", Content = "应用", Padding = new Thickness(7, 2, 7, 2) };
+        apply.Click += (_, _) => ApplyHex();
+        _hex.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; ApplyHex(); } };
+        _hex.TextChanged += (_, _) => _hexError.Visibility = Visibility.Collapsed;
+        DockPanel.SetDock(apply, Dock.Right);
+        hexRow.Children.Add(label); hexRow.Children.Add(apply); hexRow.Children.Add(_hex);
+        root.Children.Add(hexRow); root.Children.Add(_hexError);
         SetColor(Color.FromRgb(41, 60, 53));
     }
+
+    public static string ToHex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 
     public void SetColor(Color color)
     {
@@ -74,12 +89,34 @@ internal sealed class ReaderColorPalette : Border
         _angle = delta < .00001 ? 0 : maximum == r ? 60 * (((g - b) / delta + 6) % 6) : maximum == g ? 60 * ((b - r) / delta + 2) : 60 * ((r - g) / delta + 4);
         _saturation = maximum == 0 ? 0 : delta / maximum; _value = maximum;
         _updating = true; _hue.Value = _angle; _updating = false; UpdateVisuals();
+        _hex.Text = ToHex(color); _hexError.Visibility = Visibility.Collapsed;
+    }
+    private void ApplyHex()
+    {
+        var hex = _hex.Text.Trim().AsSpan();
+        if (!hex.IsEmpty && hex[0] == '#') hex = hex[1..];
+        if (hex.Length != 6 || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var rgb))
+        {
+            _hexError.Visibility = Visibility.Visible;
+            return;
+        }
+        var color = Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+        SetColor(color);
+        ColorSelected?.Invoke(color, true);
     }
     private void SelectPoint(Point point, bool committed)
     {
         _saturation = Math.Clamp(point.X / Math.Max(1, _field.ActualWidth), 0, 1);
         _value = 1 - Math.Clamp(point.Y / Math.Max(1, _field.ActualHeight), 0, 1);
-        UpdateVisuals(); ColorSelected?.Invoke(ToColor(_angle, _saturation, _value), committed);
+        PreviewSelection(committed);
+    }
+    private void PreviewSelection(bool committed)
+    {
+        UpdateVisuals();
+        var color = ToColor(_angle, _saturation, _value);
+        _hex.Text = ToHex(color);
+        _hexError.Visibility = Visibility.Collapsed;
+        ColorSelected?.Invoke(color, committed);
     }
     private void UpdateVisuals()
     {

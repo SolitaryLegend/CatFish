@@ -4,6 +4,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Media;
 using System.Windows;
 using CatFish.Core;
+using CatFish.UI;
 
 namespace CatFish.Features.Popup;
 
@@ -22,7 +23,7 @@ internal sealed class VideoEdgeOverlay : Window
 
     public VideoEdgeOverlay(Window owner)
     {
-        Owner = owner; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
+        Owner = owner; Icon = ViewFactory.AppIcon; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true; Background = Brushes.Transparent; ShowActivated = false;
         ShowInTaskbar = false; Topmost = true; IsHitTestVisible = false;
         var root = new Grid { IsHitTestVisible = false };

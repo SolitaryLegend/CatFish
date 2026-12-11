@@ -2,6 +2,9 @@ namespace CatFish.Features.Reader;
 
 public sealed class TxtReaderSettings
 {
+    internal const double SecondsPerPageStep = .5;
+    internal const double MaxSecondsPerPage = 30;
+
     public int MaxCharacters { get; set; } = 32;
     public bool PreferNaturalBreaks { get; set; } = true;
     public bool CompressWhitespace { get; set; } = true;
@@ -36,7 +39,8 @@ public sealed class TxtReaderSettings
         FontSize = Finite(FontSize, 22, 10, 72);
         Width = Finite(Width, 760, 160, 2400); Height = Finite(Height, 44, 24, 180);
         PixelsPerSecond = Finite(PixelsPerSecond, 40, 10, 200);
-        SecondsPerPage = Finite(SecondsPerPage, 6, 1, 30);
+        SecondsPerPage = Math.Round(Finite(SecondsPerPage, 6, SecondsPerPageStep, MaxSecondsPerPage) / SecondsPerPageStep,
+            MidpointRounding.AwayFromZero) * SecondsPerPageStep;
         TextOpacity = Finite(TextOpacity, 1, 0, 1); BackgroundOpacity = Finite(BackgroundOpacity, 0, 0, 1);
         LineHeight = Finite(LineHeight, 1.6, 1.2, 2.5);
         if (RelativeLeft is double x && !double.IsFinite(x)) RelativeLeft = null;

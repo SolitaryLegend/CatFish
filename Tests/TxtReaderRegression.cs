@@ -15,6 +15,7 @@ using System.Windows.Media.Imaging;
 using CatFish.Core;
 using CatFish.Features.Reader;
 using CatFish.Features.Transparency;
+using CatFish.UI;
 
 internal static class TxtReaderRegression
 {
@@ -93,9 +94,9 @@ internal static class TxtReaderRegression
             CheckRenderingClock(reader, check);
             settings.MaxCharacters = 16; reader.SetViewport(400, text => new StringInfo(text).LengthInTextElements); reader.RefreshLayout();
 
-            reader.Seek(0); settings.SecondsPerPage = 1; settings.Mode = "Static"; reader.RefreshLayout(); reader.Play();
-            reader.Advance(.5); check(reader.Offset == 0 && reader.ScrollOffset == 0, "static mode holds a page without animation");
-            reader.Advance(.5); check(reader.Offset > 0 && reader.ScrollOffset == 0, "static mode replaces a page immediately at the configured interval");
+            reader.Seek(0); settings.SecondsPerPage = .5; settings.Mode = "Static"; reader.RefreshLayout(); reader.Play();
+            reader.Advance(.25); check(reader.Offset == 0 && reader.ScrollOffset == 0, "static mode holds a page without animation before half a second");
+            reader.Advance(.25); check(reader.Offset > 0 && reader.ScrollOffset == 0, "static mode replaces a page at the half-second minimum");
             reader.Pause(); var paused = reader.Offset; reader.Advance(.8);
             check(reader.Offset == paused && !reader.IsPlaying, "paused static reading never advances");
             reader.Play(); reader.Advance(120); check(reader.Offset == paused, "resume or a blocked UI cannot skip pages in a burst");
@@ -125,7 +126,9 @@ internal static class TxtReaderRegression
             var settingsFile = Path.Combine(directory, "settings.json"); var store = new SettingsStore();
             typeof(SettingsStore).GetField("_path", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(store, settingsFile);
             var appSettings = new AppSettings { TxtReader = settings };
+            settings.SecondsPerPage = .5;
             Wait(store.SaveAsync(appSettings)); var restoredSettings = store.Load().TxtReader;
+            check(restoredSettings.SecondsPerPage == .5, "half-second playback interval survives saving and loading settings");
             using (var restarted = new TxtReaderService(restoredSettings, () => Task.CompletedTask))
             {
                 check(Wait(restarted.OpenAsync(settings.LastFile!)) && restarted.Offset == reader.Offset && !restarted.IsPlaying,
@@ -165,6 +168,10 @@ internal static class TxtReaderRegression
                     && Math.Abs(area.Bottom - initialRect.Bottom - 50 * dpi.DpiScaleY) <= 3,
                     "first show actually places text at the primary work-area bottom, after WPF startup layout");
                 check(window.Title == "单行阅读 · CatFish", "floating reader uses the requested short name");
+                const uint wmGetIcon = 0x007f;
+                check(ReferenceEquals(window.Icon, ViewFactory.AppIcon) && new[] { 0, 1 }.All(size =>
+                    NativeMethods.SendMessageTimeout(handle, wmGetIcon, new nint(size), nint.Zero, 2, 200, out var icon) != nint.Zero && icon != nint.Zero),
+                    "floating reader supplies both CatFish window icon sizes to Windows");
                 CheckMouseInteraction(window, reader, check);
                 foreach (var capacity in new[] { 16, 32, 64 })
                 {
@@ -213,6 +220,18 @@ internal static class TxtReaderRegression
             check(!Descendants<TextBlock>((DependencyObject)settingsWindow.Content).Any(text => text.Text.Contains("编码")),
                 "reading tab omits encoding controls and preview");
             CheckTextLocator(settingsWindow, controller, check);
+            var history = Descendants<GroupBox>((DependencyObject)settingsWindow.Content).Single(group => (string)group.Header == "最近文件");
+            var historyButtons = ((StackPanel)history.Content).Children.OfType<WrapPanel>().Single().Children.Cast<Button>().ToArray();
+            check(historyButtons.TakeLast(2).Select(button => button.Content).SequenceEqual(new[] { "清空历史", "打开文件位置" }),
+                "open file location appears immediately after clear history");
+            var recent = Descendants<ListBox>(history).Single();
+            var missing = new TxtReadingRecord { Path = Path.Combine(directory, "missing-folder", "missing.txt") };
+            controller.Settings.RecentFiles.Add(missing); controller.RefreshLayout(false, false);
+            recent.SelectedItem = missing;
+            historyButtons[^1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            check(Descendants<TextBlock>((DependencyObject)settingsWindow.Content).Any(text => text.Text == "文本文件所在的文件夹已移动或删除。"),
+                "opening the selected history record reports a missing folder");
+            controller.Settings.RecentFiles.Remove(missing); controller.RefreshLayout(false, false);
             for (var i = 0; i < tabs.Items.Count; i++)
             {
                 tabs.SelectedIndex = i; render(settingsWindow, $"txt-reader-settings-tab{i}.png");
@@ -232,9 +251,9 @@ internal static class TxtReaderRegression
             CheckSettingsWheel(settingsWindow, tabs, controller, check);
             var fonts = Descendants<ComboBox>((DependencyObject)settingsWindow.Content).Single(box => box.Name == "ReaderFontFamilyInput");
             var originalFont = controller.Settings.FontFamily; var originalOffset = controller.Offset;
-            fonts.SelectedItem = fonts.Items.Cast<ComboBoxItem>().Single(item => (string)item.Tag == "SimSun");
-            check(fonts.Items.Count == 6 && controller.Settings.FontFamily == "SimSun" && controller.Offset == originalOffset,
-                "font selection offers six common fonts and applies the selected family without changing the bookmark");
+            fonts.SelectedItem = fonts.Items.Cast<ComboBoxItem>().Single(item => (string)item.Content == "新宋体");
+            check(fonts.Items.Count == 7 && controller.Settings.FontFamily == "NSimSun" && controller.Offset == originalOffset,
+                "font selection applies NSimSun without changing the bookmark");
             fonts.IsDropDownOpen = true; Pump(40);
             var fontPopup = (System.Windows.Controls.Primitives.Popup)fonts.Template.FindName("PART_Popup", fonts);
             RenderElement((FrameworkElement)fontPopup.Child, "single-line-common-fonts.png");
@@ -269,8 +288,8 @@ internal static class TxtReaderRegression
         var saves = 0;
         using var reader = new TxtReaderService(settings, () => { saves++; return Task.CompletedTask; });
         const string shortest = "这是一段用于文字定位的原文内容。";
-        var ten = shortest[..10];
-        check(!reader.TrySeekText(ten, out var message) && message.Contains("先打开"), "text location explains when no TXT is loaded");
+        var five = shortest[..5];
+        check(!reader.TrySeekText(five, out var message) && message.Contains("先打开"), "text location explains when no TXT is loaded");
         var thirty = string.Concat(Enumerable.Repeat("中文定位测试", 5));
         var unicode = string.Concat(Enumerable.Repeat("👨‍👩‍👧‍👦a\u0301", 5));
         var prefix = "开头前缀。";
@@ -278,15 +297,15 @@ internal static class TxtReaderRegression
         var path = Path.Combine(directory, "text-location.txt"); File.WriteAllText(path, text);
         check(Wait(reader.OpenAsync(path)), "text-location sample loads");
         reader.Seek(text.Length - 1); reader.Play(); var beforeSaves = saves;
-        check(reader.TrySeekText(ten, out message) && reader.Offset == prefix.Length && reader.CurrentPage!.Text.StartsWith(ten, StringComparison.Ordinal)
+        check(reader.TrySeekText(five, out message) && reader.Offset == prefix.Length && reader.CurrentPage!.Text.StartsWith(five, StringComparison.Ordinal)
             && !reader.IsPlaying && settings.RecentFiles.Single().Offset == prefix.Length && saves > beforeSaves,
-            "ten-character text location finds the first match across the full document, updates the page, pauses and saves progress");
+            "five-character text location finds the first match across the full document, updates the page, pauses and saves progress");
         check(reader.TrySeekText(thirty, out _) && reader.Offset == text.IndexOf(thirty, StringComparison.Ordinal), "text location accepts the inclusive thirty-character upper bound");
         check(reader.TrySeekText(unicode, out _) && reader.Offset == text.IndexOf(unicode, StringComparison.Ordinal), "text location counts emoji clusters and combining marks as single characters");
         settings.PauseOnManualNavigation = false; reader.Play();
-        check(reader.TrySeekText(ten, out _) && reader.IsPlaying, "text location respects the option to continue automatic reading after manual navigation");
+        check(reader.TrySeekText(five, out _) && reader.IsPlaying, "text location respects the option to continue automatic reading after manual navigation");
         var offset = reader.Offset; beforeSaves = saves;
-        foreach (var invalid in new[] { "", new string(' ', 10), ten[..9], thirty + "字", "原文不存在的十个字测试" })
+        foreach (var invalid in new[] { "", new string(' ', 10), five[..4], thirty + "字", "原文不存在的十个字测试" })
             check(!reader.TrySeekText(invalid, out message) && !string.IsNullOrWhiteSpace(message) && reader.Offset == offset && reader.IsPlaying && saves == beforeSaves,
                 "invalid or unmatched text leaves the reading position, playback and saved progress intact");
         reader.TrySeekText("原文不存在的十个字测试", out message);
@@ -301,16 +320,16 @@ internal static class TxtReaderRegression
         var originalOffset = reader.Offset;
         try
         {
-            input.Text = "第一段中文，Hell";
+            input.Text = "第一段中文";
             locate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             check(reader.Offset == 0, "text locator at the bottom of reading progress navigates when its button is clicked");
             reader.Seek(originalOffset);
             using var source = new HwndSource(new HwndSourceParameters("text locator regression"));
             input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
             check(reader.Offset == 0, "Enter in the text locator performs the same full-document search");
-            input.Text = "少于十字"; reader.Seek(originalOffset);
+            input.Text = "少于五字"; reader.Seek(originalOffset);
             locate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            check(reader.Offset == originalOffset, "the text locator rejects input shorter than ten characters");
+            check(reader.Offset == originalOffset, "the text locator rejects input shorter than five characters");
             input.Text = new string('字', 30); input.Select(input.Text.Length, 0);
             var typed = new TextCompositionEventArgs(Keyboard.PrimaryDevice, new TextComposition(InputManager.Current, input, "字")) { RoutedEvent = TextCompositionManager.PreviewTextInputEvent };
             input.RaiseEvent(typed);
@@ -337,8 +356,25 @@ internal static class TxtReaderRegression
         check(!popup.IsOpen && settings.TextColor == "#E05252" && reader.Offset == offset,
             "compact palette applies a selected color immediately and closes without changing reading progress");
         picker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(40);
+        var hex = Descendants<TextBox>(popup.Child).Single(box => box.Name == "ReaderHexColorInput");
+        var apply = Descendants<Button>(popup.Child).Single(button => button.Name == "ReaderApplyHexColorButton");
+        check(hex.Text == "#E05252", "hex editor starts with the current text color");
+        hex.Text = "#12FG56"; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        check(popup.IsOpen && settings.TextColor == "#E05252", "invalid hex leaves the current color available for correction");
+        hex.Text = "12abEf"; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        check(!popup.IsOpen && settings.TextColor == "#12ABEF" && reader.Offset == offset,
+            "manual six-digit RGB accepts lowercase input without a leading hash");
+        picker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(40);
+        using (var source = new HwndSource(new HwndSourceParameters("hex color regression")))
+        {
+            hex.Text = "#E9A03F";
+            hex.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+            check(!popup.IsOpen && settings.TextColor == "#E9A03F" && reader.Offset == offset,
+                "Enter applies a manual RGB color with a leading hash");
+        }
+        picker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(40);
         var hue = Descendants<Slider>(popup.Child).Single(); hue.Value = 200;
-        check(popup.IsOpen && settings.TextColor != "#E05252" && reader.Offset == offset,
+        check(popup.IsOpen && settings.TextColor != "#E9A03F" && hex.Text == settings.TextColor && reader.Offset == offset,
             "hue selection previews the text color live without closing the color field or restarting reading");
         var preview = settings.TextColor; popup.IsOpen = false;
         picker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(40); popup.IsOpen = false;
@@ -461,10 +497,12 @@ internal static class TxtReaderRegression
             var editPoint = speedBox.PointToScreen(new Point(9, speedBox.ActualHeight / 2));
             NativeDrag((int)editPoint.X, (int)editPoint.Y, 0, 0); Pump(40);
             check(speedBox.IsKeyboardFocusWithin, "clicking the hover speed text acquires keyboard focus for manual input");
-            TypeNumber(speedBox, "12");
-            check(settings.SecondsPerPage == 12 && reader.Offset == originalOffset, "real keyboard typing and Enter apply the hover speed value");
+            TypeNumber(speedBox, (.5).ToString(CultureInfo.CurrentCulture));
+            check(settings.SecondsPerPage == .5 && !speedDown.IsEnabled && reader.Offset == originalOffset,
+                "real keyboard typing accepts the minimum hover speed interval and disables further decreases");
             TypeNumber(speedBox, "999");
-            check(settings.SecondsPerPage == 12 && speedBox.Text == "12", "out-of-range hover input restores the previous valid value");
+            check(settings.SecondsPerPage == .5 && speedBox.Text == (.5).ToString(CultureInfo.CurrentCulture),
+                "out-of-range hover input restores the previous valid value");
             TypeNumber(speedBox, "8", false);
             var fontBox = Descendants<TextBox>(window.HoverToolbar.Child).Single(box => box.Name == "ReaderToolbarFontSizeInput");
             var fontEditPoint = fontBox.PointToScreen(new Point(7, fontBox.ActualHeight / 2));
@@ -476,12 +514,12 @@ internal static class TxtReaderRegression
             Keyboard.Focus((IInputElement)window.Content); Pump(40);
             settings.FontSize = originalFont; settings.Height = originalHeight; settings.SecondsPerPage = 6; reader.RefreshLayout();
             NativeWheel(speedBox, 120);
-            check(settings.SecondsPerPage == 7 && !speedBox.IsKeyboardFocusWithin && reader.Offset == originalOffset, "hovered speed input responds to a real mouse wheel without keyboard focus or page navigation");
+            check(settings.SecondsPerPage == 6.5 && !speedBox.IsKeyboardFocusWithin && reader.Offset == originalOffset, "hovered speed input adjusts by half a second without keyboard focus or page navigation");
             NativeWheel(speedBox, -120); NativeWheel(fontBox, 120);
             check(settings.FontSize == originalFont + 1 && reader.Offset == originalOffset, "hovered font input responds to a real mouse wheel without navigating the text");
             NativeWheel(fontBox, -120);
             speedUp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            check(settings.SecondsPerPage == 7 && reader.Offset == originalOffset, "hover speed arrow adjusts seconds per page in static mode without moving the bookmark");
+            check(settings.SecondsPerPage == 6.5 && reader.Offset == originalOffset, "hover speed arrow adjusts by half a second in static mode without moving the bookmark");
             speedDown.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             mode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             check(settings.Mode == "Scroll" && speedBox.Text == "40" && Descendants<TextBlock>(window.HoverToolbar.Child).Any(text => text.Text == "px/s"),
@@ -504,7 +542,7 @@ internal static class TxtReaderRegression
                 SetCursorPos((int)point.X, (int)point.Y); await Task.Delay(45); SendMouse(2);
                 try { await Task.Delay(620); } finally { SendMouse(4); }
             })); Pump(40);
-            check(settings.SecondsPerPage >= 8 && window.HoverToolbar.IsOpen, "holding the hover speed arrow repeats adjustments and keeps the menu open");
+            check(settings.SecondsPerPage >= 7 && window.HoverToolbar.IsOpen, "holding the hover speed arrow repeats adjustments and keeps the menu open");
             var fontPoint = fontUp.PointToScreen(new Point(fontUp.ActualWidth / 2, fontUp.ActualHeight / 2));
             NativeDrag((int)fontPoint.X, (int)fontPoint.Y, 0, 0); Pump(40);
             check(settings.FontSize == originalFont + 1 && reader.Offset == originalOffset && window.HoverToolbar.IsOpen,
@@ -616,7 +654,20 @@ internal static class TxtReaderRegression
         }
         var settings = reader.Settings; var offset = reader.Offset;
         tabs.SelectedIndex = 0; window.UpdateLayout(); Pump(40);
-        Change("每屏秒数", () => settings.SecondsPerPage, settings.SecondsPerPage + 1);
+        Change("每屏秒数", () => settings.SecondsPerPage, settings.SecondsPerPage + .5);
+        var originalSeconds = settings.SecondsPerPage;
+        var seconds = Input("每屏秒数");
+        using (var source = new HwndSource(new HwndSourceParameters("reading interval regression")))
+        {
+            seconds.Text = (.5).ToString(CultureInfo.CurrentCulture);
+            seconds.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+            check(settings.SecondsPerPage == .5 && seconds.Text == (.5).ToString(CultureInfo.CurrentCulture),
+                "settings accept and display the half-second minimum");
+            seconds.Text = (.76).ToString(CultureInfo.CurrentCulture);
+            seconds.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+            check(settings.SecondsPerPage == 1 && seconds.Text == "1", "settings round a manual interval to the nearest half-second");
+        }
+        settings.SecondsPerPage = originalSeconds; reader.RefreshLayout(false);
         var mode = Descendants<ComboBox>((DependencyObject)window.Content).Single(box => box.Items.Cast<ComboBoxItem>().Any(item => (string)item.Tag == "Static"));
         Wheel(mode, -120); window.UpdateLayout();
         check(settings.Mode == "Scroll", "wheel over a closed reading-mode selector switches options");
@@ -667,7 +718,12 @@ internal static class TxtReaderRegression
         var inputs = new List<KeyboardTestInput>();
         void Key(ushort key, bool up = false) => inputs.Add(new() { Type = 1, Data = new() { Keyboard = new() { Key = key, Flags = up ? 2u : 0u } } });
         Key(0x11); Key(0x41); Key(0x41, true); Key(0x11, true);
-        foreach (var digit in value) { Key(digit); Key(digit, true); }
+        foreach (var character in value)
+        {
+            if (char.IsAsciiDigit(character)) { Key(character); Key(character, true); continue; }
+            inputs.Add(new() { Type = 1, Data = new() { Keyboard = new() { Scan = character, Flags = 4 } } });
+            inputs.Add(new() { Type = 1, Data = new() { Keyboard = new() { Scan = character, Flags = 6 } } });
+        }
         if (commit) { Key(0x0D); Key(0x0D, true); }
         if (SendKeyboardInputs((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<KeyboardTestInput>()) != inputs.Count)
             throw new InvalidOperationException("Native keyboard input was not delivered.");

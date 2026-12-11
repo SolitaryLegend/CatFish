@@ -33,7 +33,7 @@ public sealed class TxtReaderWindow : Window
 
     public TxtReaderWindow(TxtReaderService reader)
     {
-        _reader = reader; Title = "单行阅读 · CatFish";
+        _reader = reader; Title = "单行阅读 · CatFish"; Icon = ViewFactory.AppIcon;
         ViewFactory.EnableEscapeClose(this);
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
         ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize;
@@ -52,13 +52,14 @@ public sealed class TxtReaderWindow : Window
         actions.Children.Add(ToolbarButton("×", "收起浮窗并保存进度", Close));
         _speedStepper = new ReaderNumberStepper("ReaderToolbarSpeed", "速度",
             () => reader.Settings.Mode == "Static" ? reader.Settings.SecondsPerPage : reader.Settings.PixelsPerSecond,
-            () => reader.Settings.Mode == "Static" ? 1 : 10, () => reader.Settings.Mode == "Static" ? 30 : 200,
+            () => reader.Settings.Mode == "Static" ? TxtReaderSettings.SecondsPerPageStep : 10,
+            () => reader.Settings.Mode == "Static" ? TxtReaderSettings.MaxSecondsPerPage : 200,
             value =>
             {
                 if (_closed) return;
                 if (reader.Settings.Mode == "Static") reader.Settings.SecondsPerPage = value; else reader.Settings.PixelsPerSecond = value;
                 reader.RefreshLayout(false);
-            }, compact: true) { Width = 48 };
+            }, compact: true, step: () => reader.Settings.Mode == "Static" ? TxtReaderSettings.SecondsPerPageStep : 1) { Width = 48 };
         _fontStepper = new ReaderNumberStepper("ReaderToolbarFontSize", "字号", () => reader.Settings.FontSize, () => 10, () => 72,
             value => { if (_closed) return; reader.Settings.FontSize = value; reader.RefreshLayout(); }, compact: true) { Width = 44 };
         const string textOpacity = "文字不透明度", backgroundOpacity = "背景不透明度";

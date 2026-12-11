@@ -23,6 +23,7 @@ internal sealed class ReaderNumberStepper : Border
         </ControlTemplate>
         """);
     private readonly Func<double> _read, _minimum, _maximum;
+    private readonly Func<double>? _step;
     private readonly Action<double> _change;
     private readonly Action<string>? _validation;
     private readonly string _caption;
@@ -31,9 +32,10 @@ internal sealed class ReaderNumberStepper : Border
     private double _lastMinimum = double.NaN, _lastMaximum = double.NaN;
 
     public ReaderNumberStepper(string name, string caption, Func<double> read, Func<double> minimum, Func<double> maximum,
-        Action<double> change, Action<string>? validation = null, bool compact = false)
+        Action<double> change, Action<string>? validation = null, bool compact = false, Func<double>? step = null)
     {
         _read = read; _minimum = minimum; _maximum = maximum; _change = change; _validation = validation; _caption = caption;
+        _step = step;
         Height = compact ? 24 : 28; Background = Brushes.White; BorderBrush = new SolidColorBrush(Color.FromRgb(218, 229, 224));
         BorderThickness = new Thickness(1); CornerRadius = new CornerRadius(4);
         _box = new TextBox { Name = name + "Input", Text = Format(read()), BorderThickness = new Thickness(0),
@@ -74,14 +76,22 @@ internal sealed class ReaderNumberStepper : Border
     private void RefreshArrows() { _up.IsEnabled = PendingValue() < _maximum(); _down.IsEnabled = PendingValue() > _minimum(); }
     private void Step(int direction)
     {
-        var value = Math.Clamp(PendingValue() + direction, _minimum(), _maximum());
-        _box.Text = Format(value); if (Math.Abs(value - _read()) > .001) _change(value); RefreshArrows();
+        var value = Math.Clamp(PendingValue() + direction * (_step?.Invoke() ?? 1), _minimum(), _maximum());
+        ApplyValue(value);
     }
     public void Commit()
     {
-        if (TryValue(out var value)) { if (Math.Abs(value - _read()) > .001) _change(value); }
-        else { _box.Text = Format(_read()); _validation?.Invoke($"{_caption}范围为 {_minimum()}～{_maximum()}。"); }
-        RefreshArrows();
+        if (TryValue(out var value)) ApplyValue(value);
+        else
+        {
+            _box.Text = Format(_read());
+            _validation?.Invoke($"{_caption}范围为 {_minimum()}～{_maximum()}。");
+        }
+    }
+    private void ApplyValue(double value)
+    {
+        if (Math.Abs(value - _read()) > .001) _change(value);
+        _box.Text = Format(_read());
     }
     private static string Format(double value) => value.ToString("0.#", CultureInfo.CurrentCulture);
 }

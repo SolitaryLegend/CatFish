@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows.Controls;
@@ -116,7 +118,9 @@ public sealed class TxtReaderSettingsWindow : Window
         var playback = new StackPanel();
         playback.Children.Add(Buttons(_play, _stop));
         var mode = Choice("显示方式", new[] { ("静态替换", "Static"), ("平滑滑动", "Scroll") }, () => _settings.Mode, value => _settings.Mode = value, true, 52);
-        var staticSpeed = Number("每屏秒数", () => _settings.SecondsPerPage, 1, 30, value => _settings.SecondsPerPage = value, repaginate: false, labelWidth: 52);
+        var staticSpeed = Number("每屏秒数", () => _settings.SecondsPerPage, TxtReaderSettings.SecondsPerPageStep,
+            TxtReaderSettings.MaxSecondsPerPage, value => _settings.SecondsPerPage = value, step: TxtReaderSettings.SecondsPerPageStep,
+            repaginate: false, labelWidth: 52);
         var scrollSpeed = Number("速度 px/s", () => _settings.PixelsPerSecond, 10, 200, value => _settings.PixelsPerSecond = value, repaginate: false, labelWidth: 52);
         var speed = new Grid(); speed.Children.Add(staticSpeed); speed.Children.Add(scrollSpeed);
         playback.Children.Add(Pair(mode, speed));
@@ -128,34 +132,37 @@ public sealed class TxtReaderSettingsWindow : Window
         _recent.MouseDoubleClick += async (_, _) => { if (_recent.SelectedItem is TxtReadingRecord record) await OpenAsync(record.Path, record.Encoding); };
         history.Children.Add(Buttons(ViewFactory.Action("继续选中文件", async (_, _) => { if (_recent.SelectedItem is TxtReadingRecord record) await OpenAsync(record.Path, record.Encoding); }, true),
             ViewFactory.Action("重新定位", async (_, _) => await RelocateAsync(), true),
-            ViewFactory.Action("移除记录", (_, _) => RemoveHistory(false), true), ViewFactory.Action("清空历史", (_, _) => RemoveHistory(true), true)));
+            ViewFactory.Action("移除记录", (_, _) => RemoveHistory(false), true), ViewFactory.Action("清空历史", (_, _) => RemoveHistory(true), true),
+            ViewFactory.Action("打开文件位置", (_, _) => OpenFileLocation(), true)));
         page.Children.Add(Group("最近文件", history)); return page;
     }
 
     private UIElement TextLocator()
     {
-        var input = new TextBox { Name = "ReaderTextSearchInput", Margin = new Thickness(0, 1, 4, 1), ToolTip = "输入原文中的连续文字，限 10～30 字；按 Enter 定位到全文首个匹配处。" };
-        System.Windows.Automation.AutomationProperties.SetName(input, "文字内容定位（10～30 字）");
+        var range = $"{TxtReaderService.MinSearchLength}～{TxtReaderService.MaxSearchLength}";
+        var input = new TextBox { Name = "ReaderTextSearchInput", Margin = new Thickness(0, 1, 4, 1),
+            ToolTip = $"输入原文中的连续文字，限 {range} 字。按 Enter 定位到全文首个匹配处。" };
+        System.Windows.Automation.AutomationProperties.SetName(input, $"文字内容定位（{range} 字）");
         void Locate()
         {
             _reader.TrySeekText(input.Text, out var message); _status.Text = message;
         }
-        bool Fits(string inserted) => new StringInfo(input.Text.Remove(input.SelectionStart, input.SelectionLength).Insert(input.SelectionStart, inserted)).LengthInTextElements <= 30;
+        bool Fits(string inserted) => new StringInfo(input.Text.Remove(input.SelectionStart, input.SelectionLength).Insert(input.SelectionStart, inserted)).LengthInTextElements <= TxtReaderService.MaxSearchLength;
         input.PreviewTextInput += (_, e) =>
         {
-            if (!Fits(e.Text)) { e.Handled = true; _status.Text = "文字定位最多输入 30 字。"; }
+            if (!Fits(e.Text)) { e.Handled = true; _status.Text = $"文字定位最多输入 {TxtReaderService.MaxSearchLength} 字。"; }
         };
         DataObject.AddPastingHandler(input, (_, e) =>
         {
             if (e.DataObject.GetData(DataFormats.UnicodeText) is string pasted && !Fits(pasted))
-            { e.CancelCommand(); _status.Text = "文字定位最多输入 30 字，请缩短粘贴内容。"; }
+            { e.CancelCommand(); _status.Text = $"文字定位最多输入 {TxtReaderService.MaxSearchLength} 字，请缩短粘贴内容。"; }
         });
         input.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Locate(); e.Handled = true; } };
         var locate = ViewFactory.Action("定位", (_, _) => Locate(), true); locate.Name = "ReaderTextLocateButton";
         var row = new Grid(); row.ColumnDefinitions.Add(new()); row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.Children.Add(input); Grid.SetColumn(locate, 1); row.Children.Add(locate);
         var content = new StackPanel(); content.Children.Add(Field("文字定位", row, 52));
-        content.Children.Add(ViewFactory.Muted("输入 10～30 字，按原文查找首个匹配处。"));
+        content.Children.Add(ViewFactory.Muted($"输入 {range} 字，按原文查找首个匹配处。"));
         return content;
     }
 
@@ -176,7 +183,8 @@ public sealed class TxtReaderSettingsWindow : Window
         var font = new StackPanel();
         var fontBox = new ComboBox { Name = "ReaderFontFamilyInput" };
         ReaderInputWheel.Attach(fontBox);
-        foreach (var (label, family) in new[] { ("微软雅黑", "Microsoft YaHei UI"), ("宋体", "SimSun"), ("黑体", "SimHei"), ("楷体", "KaiTi"), ("仿宋", "FangSong"), ("等线", "DengXian") })
+        foreach (var (label, family) in new[] { ("微软雅黑", "Microsoft YaHei UI"), ("宋体", "SimSun"), ("新宋体", "NSimSun"),
+                     ("黑体", "SimHei"), ("楷体", "KaiTi"), ("仿宋", "FangSong"), ("等线", "DengXian") })
             fontBox.Items.Add(new ComboBoxItem { Content = label, Tag = family });
         // Keep an existing custom font visible until the user chooses one of the common fonts.
         var currentFont = new TextBlock { Margin = new Thickness(7, 4, 26, 4), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -206,7 +214,7 @@ public sealed class TxtReaderSettingsWindow : Window
         _colorPopup.Closed += (_, _) => _ = _reader.PersistAsync();
         palette.ColorSelected += (selected, committed) =>
         {
-            _settings.TextColor = $"#{selected.R:X2}{selected.G:X2}{selected.B:X2}";
+            _settings.TextColor = ReaderColorPalette.ToHex(selected);
             ApplyChange(false, false); if (committed) _colorPopup.IsOpen = false;
         };
         font.Children.Add(Field("文字颜色", Buttons(chooseColor)));
@@ -288,24 +296,32 @@ public sealed class TxtReaderSettingsWindow : Window
         var grid = new Grid { Margin = new Thickness(0, 1, 0, 3) };
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(labelWidth) }); grid.ColumnDefinitions.Add(new()); grid.ColumnDefinitions.Add(new() { Width = new GridLength(48) });
         grid.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
-        var slider = new Slider { Minimum = min, Maximum = max, Value = initial, TickFrequency = step, IsSnapToTickEnabled = true, Margin = new Thickness(0, 0, 8, 0) };
+        var slider = new Slider { Minimum = min, Maximum = max, Value = initial, SmallChange = step, TickFrequency = step,
+            IsSnapToTickEnabled = true, Margin = new Thickness(0, 0, 8, 0) };
         var box = new TextBox { Text = initial.ToString("0.#", CultureInfo.CurrentCulture) }; Grid.SetColumn(slider, 1); Grid.SetColumn(box, 2);
         System.Windows.Automation.AutomationProperties.SetName(box, name);
         grid.Children.Add(slider); grid.Children.Add(box);
-        slider.ValueChanged += (_, _) => { if (_syncing) return; box.Text = slider.Value.ToString("0.#", CultureInfo.CurrentCulture); update(slider.Value); ApplyChange(repaginate); };
+        slider.ValueChanged += (_, _) =>
+        {
+            if (_syncing) return;
+            update(slider.Value);
+            ApplyChange(repaginate);
+            box.Text = slider.Value.ToString("0.#", CultureInfo.CurrentCulture);
+        };
         void Adjust(int notches)
         {
             if (_syncing || _closed) return;
             var pending = double.TryParse(box.Text, out var value) && double.IsFinite(value) && value >= min && value <= max ? value : read();
-            var next = Math.Clamp(pending + notches * step, min, max);
-            box.Text = next.ToString("0.#", CultureInfo.CurrentCulture); slider.Value = next;
+            slider.Value = Math.Clamp(pending + notches * step, min, max);
+            box.Text = slider.Value.ToString("0.#", CultureInfo.CurrentCulture);
         }
         ReaderInputWheel.Attach(box, Adjust); ReaderInputWheel.Attach(slider, Adjust);
         _refreshControls.Add(() => { slider.Value = read(); if (!box.IsKeyboardFocusWithin) box.Text = read().ToString("0.#", CultureInfo.CurrentCulture); });
         void Commit()
         {
             if (double.TryParse(box.Text, out var value) && double.IsFinite(value) && value >= min && value <= max) slider.Value = value;
-            else { box.Text = slider.Value.ToString("0.#", CultureInfo.CurrentCulture); _status.Text = $"{name}范围为 {min}～{max}。"; }
+            else _status.Text = $"{name}范围为 {min}～{max}。";
+            box.Text = slider.Value.ToString("0.#", CultureInfo.CurrentCulture);
         }
         box.LostKeyboardFocus += (_, _) => Commit(); box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } }; return grid;
     }
@@ -374,6 +390,22 @@ public sealed class TxtReaderSettingsWindow : Window
             await _reader.PersistAsync(); UpdateState();
         }
     }
+    private void OpenFileLocation()
+    {
+        var path = (_recent.SelectedItem as TxtReadingRecord)?.Path ?? _reader.Document?.Path;
+        if (path is null) { _status.Text = "请先打开 TXT 文件或选择最近文件。"; return; }
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (directory is null || !Directory.Exists(directory)) { _status.Text = "文本文件所在的文件夹已移动或删除。"; return; }
+            using var explorer = Process.Start(new ProcessStartInfo(directory) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or ArgumentException)
+        {
+            _status.Text = "无法打开文本文件所在的文件夹。";
+        }
+    }
+
     private void RemoveHistory(bool all)
     {
         if (all) _settings.RecentFiles.Clear();

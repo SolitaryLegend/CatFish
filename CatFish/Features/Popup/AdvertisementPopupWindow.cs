@@ -49,7 +49,7 @@ public sealed class AdvertisementPopupWindow : Window
 
     public AdvertisementPopupWindow(AppSettings settings)
     {
-        _settings = settings; Title = "广告弹窗 · CatFish";
+        _settings = settings; Title = "广告弹窗 · CatFish"; Icon = ViewFactory.AppIcon;
         _backgroundPlayer = new(_background);
         _backgroundPlayer.FrameChanged += () => _overlay?.UpdateFrame(_background.Source);
         _backgroundPlayer.SetBackground(settings.PopupBackground); _backgroundId = settings.PopupBackground;

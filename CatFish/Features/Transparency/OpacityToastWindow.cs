@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CatFish.Core;
+using CatFish.UI;
 
 namespace CatFish.Features.Transparency;
 
@@ -22,7 +23,7 @@ internal sealed class OpacityToastWindow : Window
 
     private OpacityToastWindow()
     {
-        Title = "透明度提示 · CatFish";
+        Title = "透明度提示 · CatFish"; Icon = ViewFactory.AppIcon;
         Width = 112; Height = 28; Left = -32000; Top = -32000;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true; Background = Brushes.Transparent;
